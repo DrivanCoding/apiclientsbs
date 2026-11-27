@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AdminService } from './admin.service';
+import { AdminRoleGuard } from '../auth/admin-role.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CreateAdminUserDto } from './dto/create-admin-user.dto';
 import { UpdateAdminUserDto } from './dto/update-admin-user.dto';
@@ -29,7 +30,7 @@ import { UpdateAdminOperatorActivationDto } from './dto/update-admin-operator-ac
 import { CreateAdminAppDto } from './dto/create-admin-app.dto';
 
 @Controller('admin')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, AdminRoleGuard)
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 

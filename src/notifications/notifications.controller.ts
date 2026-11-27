@@ -9,6 +9,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { AdminRoleGuard } from '../auth/admin-role.guard';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { NotificationsService } from './notifications.service';
 
@@ -40,7 +41,7 @@ export class NotificationsController {
     return this.service.markAllAsRead(idclient);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, AdminRoleGuard)
   @Post('broadcast')
   broadcast(
     @Body()

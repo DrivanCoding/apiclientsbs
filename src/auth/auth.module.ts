@@ -7,6 +7,7 @@ import { ClientsModule } from '../clients/clients.module';
 import { User } from '../entities/user.entity';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { resolveAccessJwtSecret } from './jwt-config.util';
 import { JwtStrategy } from './jwt.strategy';
 
 @Module({
@@ -14,14 +15,14 @@ import { JwtStrategy } from './jwt.strategy';
     ClientsModule,
     TypeOrmModule.forFeature([User]),
     PassportModule,
-    JwtModule.register({
-      secret:
-        process.env.JWT_ACCESS_SECRET ??
-        process.env.JWT_SECRET ??
-        'change-me',
-      signOptions: {
-        expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN ?? '7d') as SignOptions['expiresIn'],
-      },
+    JwtModule.registerAsync({
+      useFactory: () => ({
+        secret: resolveAccessJwtSecret(),
+        signOptions: {
+          expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN ??
+            '7d') as SignOptions['expiresIn'],
+        },
+      }),
     }),
   ],
   controllers: [AuthController],

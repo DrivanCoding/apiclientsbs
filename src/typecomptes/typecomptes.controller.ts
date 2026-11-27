@@ -7,7 +7,10 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  UseGuards,
 } from '@nestjs/common';
+import { AdminRoleGuard } from '../auth/admin-role.guard';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Typecompte } from '../entities/typecompte.entity';
 import { TypecomptesService } from './typecomptes.service';
 
@@ -16,6 +19,7 @@ export class TypecomptesController {
   constructor(private readonly service: TypecomptesService) {}
 
   @Post()
+  @UseGuards(JwtAuthGuard, AdminRoleGuard)
   create(@Body() payload: Partial<Typecompte>) {
     return this.service.create(payload);
   }
@@ -31,6 +35,7 @@ export class TypecomptesController {
   }
 
   @Patch(':id')
+  @UseGuards(JwtAuthGuard, AdminRoleGuard)
   update(
     @Param('id', ParseIntPipe) id: number,
     @Body() payload: Partial<Typecompte>,
@@ -39,6 +44,7 @@ export class TypecomptesController {
   }
 
   @Delete(':id')
+  @UseGuards(JwtAuthGuard, AdminRoleGuard)
   remove(@Param('id', ParseIntPipe) id: number) {
     return this.service.remove(id);
   }

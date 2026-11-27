@@ -11,16 +11,19 @@ export class ClientsService {
     private readonly repository: Repository<Client>,
   ) {}
 
-  create(payload: Partial<Client>) {
-    return this.repository.save(payload);
+  async create(payload: Partial<Client>) {
+    const saved = await this.repository.save(payload);
+    return this.stripPassword(saved);
   }
 
-  findAll() {
-    return this.repository.find();
+  async findAll() {
+    const clients = await this.repository.find();
+    return clients.map((client) => this.stripPassword(client));
   }
 
-  findOne(id: number) {
-    return this.repository.findOneBy({ idclient: id });
+  async findOne(id: number) {
+    const client = await this.repository.findOneBy({ idclient: id });
+    return client ? this.stripPassword(client) : null;
   }
 
   findByEmail(email: string) {
@@ -49,5 +52,10 @@ export class ClientsService {
 
   remove(id: number) {
     return this.repository.delete(id);
+  }
+
+  private stripPassword(client: Client): Omit<Client, 'mot_de_passe'> {
+    const { mot_de_passe: _password, ...safeClient } = client;
+    return safeClient;
   }
 }

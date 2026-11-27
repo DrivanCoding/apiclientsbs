@@ -23,6 +23,7 @@ import { existsSync, mkdirSync } from 'fs';
 import { Transaction } from '../entities/transaction.entity';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AdminRoleGuard } from '../auth/admin-role.guard';
+import { timingSafeTokenEquals } from '../auth/jwt-config.util';
 import { TransactionsService } from './transactions.service';
 import { DepositDto } from './dto/deposit.dto';
 import { OuvertureCompteDto } from './dto/ouverture-compte.dto';
@@ -96,7 +97,7 @@ export class TransactionsController {
       process.env.SBSCLIENT_CORE_SYNC_TOKEN ||
       ''
     ).trim();
-    if (!expectedToken || syncToken !== expectedToken) {
+    if (!expectedToken || !timingSafeTokenEquals(syncToken, expectedToken)) {
       throw new UnauthorizedException('Token de synchronisation core invalide');
     }
 

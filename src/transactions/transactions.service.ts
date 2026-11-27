@@ -312,18 +312,31 @@ export class TransactionsService {
             ),
         );
 
-      // Si la session synchrone a expire mais que la demande est partie chez l'operateur sans rejet definitif
+      const isGatewayTimeoutOrUnavailable =
+        errMessage.includes('504') ||
+        errMessage.includes('502') ||
+        errMessage.includes('503') ||
+        errMessage.toLowerCase().includes('timeout') ||
+        errMessage.toLowerCase().includes('timed out') ||
+        errMessage.toLowerCase().includes('indisponible') ||
+        (error as any)?.code === 'ETIMEDOUT' ||
+        (error as any)?.code === 'ECONNRESET' ||
+        (error as any)?.name === 'AbortError';
+
+      // Si la session synchrone a expire ou le fournisseur est temporairement indisponible sans rejet definitif
       const isPendingTimeout =
         !isDefinitiveFailure &&
         ((error instanceof BadGatewayException &&
           (errMessage.includes('en attente') ||
             errMessage.includes('non confirme') ||
-            errMessage.includes('accepted_pending'))) ||
+            errMessage.includes('accepted_pending') ||
+            isGatewayTimeoutOrUnavailable)) ||
+          isGatewayTimeoutOrUnavailable ||
           Boolean(pendingTx.provider_message_id));
 
       if (isPendingTimeout) {
         this.logger.warn(
-          `Depot ${references}: attente synchrone expiree. Transaction conservee en 'en_attente'.`,
+          `Depot ${references}: attente synchrone expiree ou passerelle en cours (${errMessage}). Transaction conservee en 'en_attente'.`,
         );
         await this.updatePaymentRecord(references, {
           statut: 'pending',
@@ -332,7 +345,7 @@ export class TransactionsService {
         });
         return {
           message:
-            'Demande de paiement transmise. Votre compte sera credite automatiquement des confirmation par l operateur.',
+            'Demande de paiement transmise. Le compte sera credite automatiquement des confirmation par l operateur.',
           status: 'pending',
           transaction: pendingTx,
           references,
@@ -577,9 +590,34 @@ export class TransactionsService {
         },
       });
     } catch (error) {
-      if (demande.provider_message_id) {
+      const errMessage =
+        error instanceof Error ? error.message : 'Paiement indisponible';
+      const isDefinitiveFailure =
+        errMessage.includes('[CLE_INVALIDE]') ||
+        errMessage.includes('[PAIEMENT_INVALIDE]') ||
+        errMessage.includes('rejete') ||
+        errMessage.includes('refuse') ||
+        errMessage.includes('annule');
+
+      const isPendingTimeout =
+        !isDefinitiveFailure &&
+        (Boolean(demande.provider_message_id) ||
+          errMessage.includes('504') ||
+          errMessage.includes('502') ||
+          errMessage.includes('503') ||
+          errMessage.toLowerCase().includes('timeout') ||
+          errMessage.toLowerCase().includes('timed out') ||
+          errMessage.toLowerCase().includes('indisponible') ||
+          errMessage.includes('en attente') ||
+          errMessage.includes('non confirme') ||
+          errMessage.includes('accepted_pending') ||
+          (error as any)?.code === 'ETIMEDOUT' ||
+          (error as any)?.code === 'ECONNRESET');
+
+      if (isPendingTimeout) {
         demande.message_validation =
           'Paiement initie, confirmation operateur en attente.';
+        demande.statut_validation = 'payment_pending';
         await this.ouvertureTamponRepository.save(demande);
         await this.updatePaymentRecord(references, {
           statut: 'pending',
@@ -593,8 +631,7 @@ export class TransactionsService {
         };
       }
       demande.statut_validation = 'payment_failed';
-      demande.message_validation =
-        error instanceof Error ? error.message : 'Paiement indisponible';
+      demande.message_validation = errMessage;
       await this.ouvertureTamponRepository.save(demande);
       await this.updatePaymentRecord(references, {
         statut: 'failed',
@@ -830,9 +867,34 @@ export class TransactionsService {
         },
       });
     } catch (error) {
-      if (demande.provider_message_id) {
+      const errMessage =
+        error instanceof Error ? error.message : 'Paiement indisponible';
+      const isDefinitiveFailure =
+        errMessage.includes('[CLE_INVALIDE]') ||
+        errMessage.includes('[PAIEMENT_INVALIDE]') ||
+        errMessage.includes('rejete') ||
+        errMessage.includes('refuse') ||
+        errMessage.includes('annule');
+
+      const isPendingTimeout =
+        !isDefinitiveFailure &&
+        (Boolean(demande.provider_message_id) ||
+          errMessage.includes('504') ||
+          errMessage.includes('502') ||
+          errMessage.includes('503') ||
+          errMessage.toLowerCase().includes('timeout') ||
+          errMessage.toLowerCase().includes('timed out') ||
+          errMessage.toLowerCase().includes('indisponible') ||
+          errMessage.includes('en attente') ||
+          errMessage.includes('non confirme') ||
+          errMessage.includes('accepted_pending') ||
+          (error as any)?.code === 'ETIMEDOUT' ||
+          (error as any)?.code === 'ECONNRESET');
+
+      if (isPendingTimeout) {
         demande.message_validation =
           'Paiement initie, confirmation operateur en attente.';
+        demande.statut_validation = 'payment_pending';
         await this.preouvertureTamponRepository.save(demande);
         await this.updatePaymentRecord(references, {
           statut: 'pending',
@@ -846,8 +908,7 @@ export class TransactionsService {
         };
       }
       demande.statut_validation = 'payment_failed';
-      demande.message_validation =
-        error instanceof Error ? error.message : 'Paiement indisponible';
+      demande.message_validation = errMessage;
       await this.preouvertureTamponRepository.save(demande);
       await this.updatePaymentRecord(references, {
         statut: 'failed',
@@ -950,12 +1011,77 @@ export class TransactionsService {
     },
   ) {
     try {
-      const payment = await this.paymentRepository.findOneBy({ references });
-      if (!payment) return;
+      let payment = await this.paymentRepository.findOneBy({ references });
+      if (!payment) {
+        const tx = await this.repository.findOne({ where: { references } });
+        const ouv = !tx
+          ? await this.ouvertureTamponRepository.findOne({
+              where: { references },
+            })
+          : null;
+        const preouv =
+          !tx && !ouv
+            ? await this.preouvertureTamponRepository.findOne({
+                where: { references },
+              })
+            : null;
+
+        if (tx || ouv || preouv) {
+          const montant =
+            (tx
+              ? tx.montant_transaction
+              : ouv
+                ? (ouv as any).montant_initial
+                : (preouv as any)?.montant_initial) || 0;
+          const operateur = String(
+            tx?.operateur ||
+              (ouv as any)?.operateur ||
+              (preouv as any)?.operateur ||
+              'om',
+          )
+            .toLowerCase()
+            .includes('mtn')
+            ? 'momo'
+            : 'om';
+          payment = this.paymentRepository.create({
+            references,
+            gateway: this.getConfiguredPaymentGateway(),
+            operateur,
+            numero_telephone:
+              (ouv as any)?.numero_telephone ||
+              (preouv as any)?.telephone ||
+              '',
+            montant: Number(montant).toFixed(2),
+            statut: updates.statut || 'initiated',
+            type_operation: tx
+              ? 'versement'
+              : ouv
+                ? 'ouverture'
+                : 'preouverture',
+            idcompte: tx?.idcompte,
+            idclient:
+              (ouv as any)?.idclient || (preouv as any)?.idclient,
+            iduser:
+              tx?.iduser ||
+              (ouv as any)?.iduser ||
+              (preouv as any)?.iduser,
+            description:
+              tx?.description ||
+              (ouv as any)?.description ||
+              (preouv as any)?.description,
+          });
+          payment = await this.paymentRepository.save(payment);
+        } else {
+          return;
+        }
+      }
 
       if (updates.statut) {
         payment.statut = updates.statut;
-        if (updates.statut === 'complete' && updates.message_erreur === undefined) {
+        if (
+          updates.statut === 'complete' &&
+          updates.message_erreur === undefined
+        ) {
           payment.message_erreur = null;
         }
       }
@@ -2428,8 +2554,20 @@ export class TransactionsService {
           message: 'Transaction deja validee',
         };
       }
+      const isEligibleForRecovery =
+        transaction.statut === 'annulee' &&
+        transaction.type_transaction === 'versement' &&
+        Boolean(providerPayload) &&
+        (transaction.message_validation?.includes('504') ||
+          transaction.message_validation?.includes('502') ||
+          transaction.message_validation?.includes('503') ||
+          transaction.message_validation?.toLowerCase().includes('timeout') ||
+          transaction.message_validation?.toLowerCase().includes('timed out') ||
+          transaction.message_validation?.toLowerCase().includes('indisponible') ||
+          transaction.message_validation?.includes('[ERREUR_FOURNISSEUR]'));
+
       if (
-        transaction.statut !== 'en_attente' ||
+        (transaction.statut !== 'en_attente' && !isEligibleForRecovery) ||
         transaction.type_transaction !== 'versement'
       ) {
         return {
@@ -2437,6 +2575,13 @@ export class TransactionsService {
           transaction,
           message: 'Transaction non eligible au credit',
         };
+      }
+
+      if (isEligibleForRecovery) {
+        this.logger.warn(
+          `finalizePendingDeposit: Transaction ${reference} etait annulee suite a un timeout fournisseur (${transaction.message_validation}), mais la passerelle confirme le paiement effectif. Reouverture et finalisation de la transaction.`,
+        );
+        transaction.statut = 'en_attente';
       }
 
       const compte = await manager.findOne(Compte, {
@@ -2657,6 +2802,52 @@ export class TransactionsService {
   }
 
   /**
+   * Tente de retrouver une commande Paynote à partir de son messageId / paytoken
+   * auprès des API de statut Orange et MTN lorsque l'order_id n'a pas été envoyé dans le webhook.
+   */
+  private async discoverPaynoteOrderByMessageId(
+    messageId: string,
+  ): Promise<{ orderId: string; operator: 'om' | 'mtn'; payload: unknown } | null> {
+    try {
+      const orangeStatus = await this.paynoteService.orangePaymentStatus({
+        messageId,
+      });
+      const orderId = this.extractStringField(orangeStatus, [
+        'order_id',
+        'orderid',
+        'orderId',
+        'references',
+        'reference',
+      ]);
+      if (orderId) {
+        return { orderId, operator: 'om', payload: orangeStatus };
+      }
+    } catch {
+      // Ignorer si ce n'est pas Orange
+    }
+
+    try {
+      const mtnStatus = await this.paynoteService.mtnPaymentStatus({
+        messageId,
+      });
+      const orderId = this.extractStringField(mtnStatus, [
+        'order_id',
+        'orderid',
+        'orderId',
+        'references',
+        'reference',
+      ]);
+      if (orderId) {
+        return { orderId, operator: 'mtn', payload: mtnStatus };
+      }
+    } catch {
+      // Ignorer si ce n'est pas MTN
+    }
+
+    return null;
+  }
+
+  /**
    * Traite un callback / webhook asynchrone envoyé par Paynote sur notifUrl.
    */
   async handlePaynoteWebhook(payload: any) {
@@ -2664,12 +2855,18 @@ export class TransactionsService {
       throw new BadRequestException('Payload webhook Paynote invalide');
     }
 
-    const reference = this.extractStringField(payload, [
+    let reference = this.extractStringField(payload, [
       'order_id',
+      'orderid',
       'orderId',
       'references',
+      'reference',
+      'ref',
       'request_id',
       'requestId',
+      'external_reference',
+      'external_id',
+      'transaction_id',
     ]);
     const callbackMessageId = this.extractStringField(payload, [
       'MessageId',
@@ -2677,6 +2874,9 @@ export class TransactionsService {
       'messageId',
       'paytoken',
       'payToken',
+      'transactionid',
+      'payment_id',
+      'paymentId',
     ]);
 
     if (!reference && !callbackMessageId) {
@@ -2684,7 +2884,7 @@ export class TransactionsService {
       return { status: 'ignored', reason: 'reference introuvable' };
     }
 
-    let transaction: Transaction | null;
+    let transaction: Transaction | null = null;
     if (reference) {
       transaction = await this.repository.findOne({
         where: { references: reference },
@@ -2693,9 +2893,21 @@ export class TransactionsService {
       transaction = await this.repository.findOne({
         where: { provider_message_id: callbackMessageId },
       });
-    } else {
-      return { status: 'ignored', reason: 'reference introuvable' };
     }
+
+    // Si la transaction n'est pas trouvée directement et qu'on a un callbackMessageId
+    // (ex: timeout HTTP 504 lors de l'initiation avant enregistrement du provider_message_id)
+    if (!transaction && !reference && callbackMessageId) {
+      const discovered =
+        await this.discoverPaynoteOrderByMessageId(callbackMessageId);
+      if (discovered?.orderId) {
+        reference = discovered.orderId;
+        transaction = await this.repository.findOne({
+          where: { references: reference },
+        });
+      }
+    }
+
     if (!transaction) {
       return this.handlePaynoteOpeningWebhook(reference, callbackMessageId);
     }
@@ -2804,7 +3016,7 @@ export class TransactionsService {
     reference: string | null,
     callbackMessageId: string | null,
   ) {
-    const opening = reference
+    let opening = reference
       ? await this.ouvertureTamponRepository.findOne({
           where: { references: reference },
         })
@@ -2813,6 +3025,18 @@ export class TransactionsService {
             where: { provider_message_id: callbackMessageId },
           })
         : null;
+
+    if (!opening && !reference && callbackMessageId) {
+      const discovered =
+        await this.discoverPaynoteOrderByMessageId(callbackMessageId);
+      if (discovered?.orderId) {
+        reference = discovered.orderId;
+        opening = await this.ouvertureTamponRepository.findOne({
+          where: { references: reference },
+        });
+      }
+    }
+
     if (opening) {
       return this.reconcilePaynoteOpening(
         opening,
@@ -2988,7 +3212,18 @@ export class TransactionsService {
       };
     }
 
-    if (transaction.statut === 'annulee') {
+    const isCancelledDueToTimeout =
+      transaction.statut === 'annulee' &&
+      Boolean(transaction.provider_message_id) &&
+      (transaction.message_validation?.includes('504') ||
+        transaction.message_validation?.includes('502') ||
+        transaction.message_validation?.includes('503') ||
+        transaction.message_validation?.toLowerCase().includes('timeout') ||
+        transaction.message_validation?.toLowerCase().includes('timed out') ||
+        transaction.message_validation?.toLowerCase().includes('indisponible') ||
+        transaction.message_validation?.includes('[ERREUR_FOURNISSEUR]'));
+
+    if (transaction.statut === 'annulee' && !isCancelledDueToTimeout) {
       await this.updatePaymentRecord(references, {
         statut: 'cancelled',
         provider_message_id: transaction.provider_message_id,

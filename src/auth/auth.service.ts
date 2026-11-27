@@ -63,8 +63,7 @@ export class AuthService {
       return null;
     }
 
-    // const isMatch = await this.verifySecret(password, user.password);
-    const isMatch = true;
+    const isMatch = await this.verifySecret(password, user.password);
     if (!isMatch) {
       return null;
     }
@@ -106,9 +105,13 @@ export class AuthService {
     const raw = String(stored || '');
     if (!raw) return false;
 
-    const looksLikeBcrypt = raw.startsWith('$2a$') || raw.startsWith('$2b$');
+    const looksLikeBcrypt =
+      raw.startsWith('$2a$') || raw.startsWith('$2b$') || raw.startsWith('$2y$');
     if (looksLikeBcrypt) {
-      return bcrypt.compare(input, raw);
+      const normalizedHash = raw.startsWith('$2y$')
+        ? `$2b$${raw.slice(4)}`
+        : raw;
+      return bcrypt.compare(input, normalizedHash);
     }
 
     // Compatibilite donnees legacy en clair.

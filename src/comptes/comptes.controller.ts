@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   ParseIntPipe,
@@ -15,6 +16,12 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Response } from 'express';
+import {
+  assertAdminOrOwner,
+  AuthenticatedActor,
+  isAdminUser,
+} from '../auth/access-control.util';
+import { AdminRoleGuard } from '../auth/admin-role.guard';
 import { Compte } from '../entities/compte.entity';
 import { ComptesService } from './comptes.service';
 import { ConfirmPinSetupDto } from './dto/confirm-pin-setup.dto';
@@ -27,28 +34,51 @@ export class ComptesController {
   constructor(private readonly service: ComptesService) {}
 
   @Post()
+  @UseGuards(JwtAuthGuard, AdminRoleGuard)
   create(@Body() payload: Partial<Compte>) {
     return this.service.create(payload);
   }
 
   @Get('client/:id')
-  findByClient(@Param('id', ParseIntPipe) id: number) {
+  @UseGuards(JwtAuthGuard)
+  findByClient(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user?: AuthenticatedActor },
+  ) {
+    assertAdminOrOwner(
+      req.user,
+      id,
+      'Acces non autorise aux comptes de ce client',
+    );
     return this.service.findByClient(id);
   }
 
   @Get('agence/:id')
+  @UseGuards(JwtAuthGuard, AdminRoleGuard)
   findByAgence(@Param('id', ParseIntPipe) id: number) {
     return this.service.findByAgence(id);
   }
 
   @Get()
+  @UseGuards(JwtAuthGuard, AdminRoleGuard)
   findAll() {
     return this.service.findAll();
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.service.findOne(id);
+  @UseGuards(JwtAuthGuard)
+  async findOne(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user?: AuthenticatedActor },
+  ) {
+    const compte = await this.service.findOne(id);
+    if (!isAdminUser(req.user)) {
+      const idclient = this.authenticatedClientId(req);
+      if (!compte || Number(compte.idclient) !== idclient) {
+        throw new ForbiddenException('Acces non autorise a ce compte');
+      }
+    }
+    return compte;
   }
 
   @Get(':id/releve')
@@ -127,6 +157,7 @@ export class ComptesController {
   }
 
   @Patch(':id')
+  @UseGuards(JwtAuthGuard, AdminRoleGuard)
   update(
     @Param('id', ParseIntPipe) id: number,
     @Body() payload: Partial<Compte>,
@@ -135,6 +166,7 @@ export class ComptesController {
   }
 
   @Delete(':id')
+  @UseGuards(JwtAuthGuard, AdminRoleGuard)
   remove(@Param('id', ParseIntPipe) id: number) {
     return this.service.remove(id);
   }

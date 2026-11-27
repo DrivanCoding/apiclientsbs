@@ -46,9 +46,22 @@ export class PaynoteWebhookController {
     @Req() req: Request,
     @Headers('x-paynote-webhook-secret') headerSecret?: string,
     @Query('token') querySecret?: string,
+    @Query('order_id') queryOrderId?: string,
   ) {
     this.verifyWebhookSecret(headerSecret, querySecret);
-    this.logger.log(`Paynote webhook recu depuis ${req.ip}`);
-    return this.transactionsService.handlePaynoteWebhook(payload);
+    const query =
+      req && typeof req.query === 'object' && req.query ? req.query : {};
+    const mergedPayload = {
+      ...query,
+      ...(payload && typeof payload === 'object' ? payload : {}),
+      ...(queryOrderId ? { order_id: queryOrderId } : {}),
+    };
+    const sanitizedLog = { ...mergedPayload };
+    if (sanitizedLog.token) sanitizedLog.token = '***';
+    if (sanitizedLog.customersecret) sanitizedLog.customersecret = '***';
+    this.logger.log(
+      `Paynote webhook recu depuis ${req.ip} : ${JSON.stringify(sanitizedLog)}`,
+    );
+    return this.transactionsService.handlePaynoteWebhook(mergedPayload);
   }
 }

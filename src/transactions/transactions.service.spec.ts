@@ -893,4 +893,150 @@ describe('TransactionsService - Paynote Resilient Payment & Webhook', () => {
       expect(extracted).not.toBe('[object Object]');
     });
   });
+
+  describe('Resilience aux Timeouts HTTP 504 et Webhooks orphelins', () => {
+    it('garde un depot en attente au lieu de l annuler si Paynote renvoie un timeout HTTP 504', async () => {
+      const pendingTx: any = {
+        idtransaction: 88,
+        idcompte: 50,
+        references: 'COLL-TIMEOUT-504',
+        montant_transaction: '5000.00',
+        statut: 'en_attente',
+        type_transaction: 'versement',
+        operateur: 'om',
+      };
+      mockTxRepo.findOne.mockResolvedValue(null);
+      mockTxRepo.save.mockResolvedValue(pendingTx);
+      mockCompteRepo.findOne.mockResolvedValue({
+        idcompte: 50,
+        idclient: 99,
+        solde: '1000.00',
+      });
+      jest.spyOn(service as any, 'normalizeOperator').mockResolvedValue('om');
+      jest.spyOn(service as any, 'findActiveOperatorLedger').mockResolvedValue(null);
+      jest.spyOn(service as any, 'assertMobileDepositAllowed').mockResolvedValue(undefined);
+      jest.spyOn(service as any, 'getConfiguredPaymentGateway').mockReturnValue('paynote');
+
+      mockPaynoteService.orangePay.mockRejectedValue(
+        new BadGatewayException(
+          '[ERREUR_FOURNISSEUR] Service Paynote indisponible (HTTP 504). Detail fournisseur: Endpoint request timed out.',
+        ),
+      );
+
+      const failSpy = jest.spyOn(service, 'failPendingDeposit');
+      const updatePaymentSpy = jest.spyOn(service, 'updatePaymentRecord');
+
+      const result = await service.deposit(
+        {
+          idcompte: 50,
+          montant_transaction: 5000,
+          operateur: 'om',
+          numero_telephone: '692000000',
+          references: 'COLL-TIMEOUT-504',
+          idclient: 99,
+        },
+        99,
+      );
+
+      expect(failSpy).not.toHaveBeenCalled();
+      expect(result.status).toBe('pending');
+      expect(result.transaction.statut).toBe('en_attente');
+      expect(updatePaymentSpy).toHaveBeenCalledWith(
+        'COLL-TIMEOUT-504',
+        expect.objectContaining({ statut: 'pending' }),
+      );
+    });
+
+    it('recupere et credite une transaction qui etait marquee annulee sur timeout 504 lorsqu un webhook de confirmation arrive', async () => {
+      const cancelledTx: any = {
+        idtransaction: 89,
+        idcompte: 50,
+        references: 'COLL-RESCUE-504',
+        montant_transaction: '5000.00',
+        statut: 'annulee',
+        statut_validation: 'rejected',
+        message_validation:
+          '[ERREUR_FOURNISSEUR] Service Paynote indisponible (HTTP 504). Detail fournisseur: Endpoint request timed out.',
+        type_transaction: 'versement',
+        operateur: 'om',
+      };
+      const compte: any = {
+        idcompte: 50,
+        numero_compte: 'SB00050',
+        idclient: 99,
+        solde: '1000.00',
+      };
+
+      mockTxRepo.findOne.mockResolvedValue(cancelledTx);
+      mockCompteRepo.findOne.mockResolvedValue(compte);
+      mockPaynoteService.orangePaymentStatus.mockResolvedValue({
+        ErrorCode: 200,
+        parameters: {
+          status: 'SUCCESSFUL',
+          order_id: 'COLL-RESCUE-504',
+          amount: '5000',
+        },
+      });
+
+      const webhookResult = await service.handlePaynoteWebhook({
+        order_id: 'COLL-RESCUE-504',
+        MessageId: 'MP-RESCUE-01',
+      });
+
+      expect(webhookResult.status).toBe('processed');
+      expect(webhookResult.outcome).toBe('success');
+      expect(cancelledTx.statut).toBe('complete');
+      expect(compte.solde).toBe('6000.00');
+    });
+
+    it('retrouve automatiquement l order_id via discoverPaynoteOrderByMessageId si le webhook ne contient que le MessageId', async () => {
+      const pendingTx: any = {
+        idtransaction: 90,
+        idcompte: 50,
+        references: 'COLL-ORPHAN-01',
+        montant_transaction: '4000.00',
+        statut: 'en_attente',
+        type_transaction: 'versement',
+        operateur: 'om',
+        provider_message_id: null,
+      };
+      const compte: any = {
+        idcompte: 50,
+        numero_compte: 'SB00050',
+        idclient: 99,
+        solde: '2000.00',
+      };
+
+      // 1ère recherche par MessageId retourne null car provider_message_id était null
+      // 2ème recherche par references retrouvera la transaction après découverte de l'order_id
+      mockTxRepo.findOne.mockImplementation(({ where }: any) => {
+        if (where?.references === 'COLL-ORPHAN-01') return Promise.resolve(pendingTx);
+        return Promise.resolve(null);
+      });
+      mockCompteRepo.findOne.mockResolvedValue(compte);
+
+      mockPaynoteService.orangePaymentStatus.mockResolvedValue({
+        ErrorCode: 200,
+        parameters: {
+          status: 'SUCCESSFUL',
+          order_id: 'COLL-ORPHAN-01',
+          amount: '4000',
+        },
+      });
+
+      const webhookResult = await service.handlePaynoteWebhook({
+        MessageId: 'MP-ORPHAN-999',
+      });
+
+      expect(webhookResult.status).toBe('processed');
+      expect(webhookResult.outcome).toBe('success');
+      expect(pendingTx.statut).toBe('complete');
+      expect(compte.solde).toBe('6000.00');
+      expect(mockTxRepo.update).toHaveBeenCalledWith(
+        90,
+        expect.objectContaining({ provider_message_id: 'MP-ORPHAN-999' }),
+      );
+    });
+  });
 });
+

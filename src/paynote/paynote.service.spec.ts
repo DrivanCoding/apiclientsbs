@@ -108,7 +108,8 @@ describe('PaynoteService', () => {
       subscriberMsisdn: '692000000',
       description: 'Paiement test OM',
       PaiementMethod: 'OM_CMR',
-      notifUrl: 'https://mysite.com/notif?token=test-webhook-secret',
+      notifUrl:
+        'https://mysite.com/notif?token=test-webhook-secret&order_id=ORD-001',
     });
     expect(calls[1][1].headers.Authorization).toBe('Bearer test-token');
   });
@@ -403,7 +404,8 @@ describe('PaynoteService', () => {
       'https://api-s1.orange.cm/omcoreapis/1.0.2/mp/pay',
     );
     expect(JSON.parse(calls[2][1].body)).toEqual({
-      notifUrl: 'https://mysite.com/notif?token=test-webhook-secret',
+      notifUrl:
+        'https://mysite.com/notif?token=test-webhook-secret&order_id=ORD-LEGACY-001',
       channelUserMsisdn: '237699000000',
       amount: '1000',
       subscriberMsisdn: '692000000',

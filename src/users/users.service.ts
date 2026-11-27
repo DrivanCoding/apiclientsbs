@@ -10,16 +10,19 @@ export class UsersService {
     private readonly repository: Repository<User>,
   ) {}
 
-  create(payload: Partial<User>) {
-    return this.repository.save(payload);
+  async create(payload: Partial<User>) {
+    const saved = await this.repository.save(payload);
+    return this.stripPassword(saved);
   }
 
-  findAll() {
-    return this.repository.find();
+  async findAll() {
+    const users = await this.repository.find();
+    return users.map((user) => this.stripPassword(user));
   }
 
-  findOne(id: number) {
-    return this.repository.findOneBy({ iduser: id });
+  async findOne(id: number) {
+    const user = await this.repository.findOneBy({ iduser: id });
+    return user ? this.stripPassword(user) : null;
   }
 
   update(id: number, payload: Partial<User>) {
@@ -28,5 +31,10 @@ export class UsersService {
 
   remove(id: number) {
     return this.repository.delete(id);
+  }
+
+  private stripPassword(user: User): Omit<User, 'password'> {
+    const { password: _password, ...safeUser } = user;
+    return safeUser;
   }
 }

@@ -59,6 +59,38 @@ validate_configuration() {
     fail ".env contient NODE_ENV=${configured_node_env}; la version PM2 doit utiliser production"
   fi
 
+  local jwt_access_secret sbs_service_secret core_jwt_secret core_sync_token core_base_url
+  jwt_access_secret="$(read_env_value JWT_ACCESS_SECRET)"
+  if [[ -z "$jwt_access_secret" || "$jwt_access_secret" == change-me* || ${#jwt_access_secret} -lt 32 ]]; then
+    fail "JWT_ACCESS_SECRET doit etre configure et contenir au moins 32 caracteres"
+  fi
+
+  sbs_service_secret="$(read_env_value SBS_SERVICE_JWT_SECRET)"
+  if [[ -z "$sbs_service_secret" ]]; then
+    sbs_service_secret="$(read_env_value SBS_JWT_SECRET)"
+  fi
+  if [[ -z "$sbs_service_secret" || "$sbs_service_secret" == change-me* || ${#sbs_service_secret} -lt 32 ]]; then
+    fail "SBS_SERVICE_JWT_SECRET (ou SBS_JWT_SECRET) doit contenir au moins 32 caracteres"
+  fi
+  if [[ "$sbs_service_secret" == "$jwt_access_secret" ]]; then
+    fail "SBS_SERVICE_JWT_SECRET doit etre distinct de JWT_ACCESS_SECRET"
+  fi
+
+  core_base_url="$(read_env_value CORE_BANKING_BASE_URL)"
+  if [[ -n "$core_base_url" && "$core_base_url" != https://* ]]; then
+    fail "CORE_BANKING_BASE_URL doit utiliser HTTPS en production"
+  fi
+
+  core_jwt_secret="$(read_env_value CORE_BANKING_JWT_SECRET)"
+  if [[ -n "$core_base_url" && ( -z "$core_jwt_secret" || "$core_jwt_secret" == change-me* || ${#core_jwt_secret} -lt 32 ) ]]; then
+    fail "CORE_BANKING_JWT_SECRET doit contenir au moins 32 caracteres"
+  fi
+
+  core_sync_token="$(read_env_value CORE_SYNC_TOKEN)"
+  if [[ -n "$core_sync_token" && ( "$core_sync_token" == change-me* || ${#core_sync_token} -lt 32 ) ]]; then
+    fail "CORE_SYNC_TOKEN doit contenir au moins 32 caracteres"
+  fi
+
   local payment_provider
   payment_provider="$(read_env_value MYAPIOPERATOR | tr '[:upper:]' '[:lower:]')"
   if [[ "$payment_provider" == "paynote" ]]; then

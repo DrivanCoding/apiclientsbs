@@ -1074,7 +1074,7 @@ export class PaynoteService {
     return String(amount);
   }
 
-  private validateNotifUrl(value: string) {
+  private validateNotifUrl(value: string, orderId?: string) {
     let url: URL;
     try {
       url = new URL(value);
@@ -1102,6 +1102,9 @@ export class PaynoteService {
       throw new Error('PAYNOTE_WEBHOOK_SECRET manquant');
     }
     url.searchParams.set('token', webhookSecret);
+    if (orderId && !url.searchParams.has('order_id')) {
+      url.searchParams.set('order_id', orderId);
+    }
     return url.toString();
   }
 
@@ -1113,7 +1116,6 @@ export class PaynoteService {
     const customerSecret =
       request.customerSecret || this.getCustomerSecret(scope);
     const rawNotifUrl = request.notifUrl || this.getNotifUrl(scope);
-
     const keyVar =
       scope === 'orange'
         ? 'PAYNOTE_ORANGE_CUSTOMER_KEY'
@@ -1147,7 +1149,7 @@ export class PaynoteService {
     }
     if (!rawNotifUrl) throw new Error('PAYNOTE_NOTIF_URL manquant');
 
-    const notifUrl = this.validateNotifUrl(rawNotifUrl);
+    const notifUrl = this.validateNotifUrl(rawNotifUrl, request.orderId);
     const amount = this.validateAmount(request.amount, scope);
     const subscriberMsisdn = this.normalizeSubscriberMsisdn(
       request.subscriberMsisdn,
@@ -1322,7 +1324,7 @@ export class PaynoteService {
     const rawNotifUrl = request.notifUrl || this.getNotifUrl('orange');
     if (!rawNotifUrl) throw new Error('PAYNOTE_NOTIF_URL manquant');
 
-    const notifUrl = this.validateNotifUrl(rawNotifUrl);
+    const notifUrl = this.validateNotifUrl(rawNotifUrl, request.orderId);
     const amount = this.validateAmount(request.amount, 'orange');
     const subscriberMsisdn = this.normalizeSubscriberMsisdn(
       request.subscriberMsisdn,
